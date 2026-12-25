@@ -1,0 +1,123 @@
+name: careeros-part5e-jobs
+
+# OPTIONAL Phase 5E job discovery containers (OFF by default; NEVER started by default stack or upgrade).
+# Separate internal networks, Squids, tokens, zero DB access, invisible to Hermes and worker.
+
+services:
+  jobs-egress:
+    image: ${SQUID_IMAGE:?SQUID_IMAGE must be set in .env}
+    container_name: careeros-jobs-egress
+    profiles: ["jobs"]
+    restart: unless-stopped
+    networks:
+      jobs_egress:
+        aliases: [jobs-egress]
+      jobs_wan: {}
+    volumes:
+      - ./squid-jobs.conf:/etc/squid/squid.conf:ro
+    user: "13:13"
+    entrypoint: ["/usr/sbin/squid"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,uid=13,gid=13
+      - /var/spool/squid:rw,noexec,nosuid,size=16m,uid=13,gid=13
+      - /var/log/squid:rw,noexec,nosuid,size=16m,uid=13,gid=13
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    pids_limit: 64
+    command: ["-f", "/etc/squid/squid.conf", "-N", "-d", "1"]
+
+  jobs-fetcher:
+    image: careeros-part5-adapter:local
+    container_name: careeros-jobs-fetcher
+    profiles: ["jobs"]
+    restart: unless-stopped
+    networks:
+      jobs_egress: {}
+    secrets:
+      - source: jobs_fetcher_broker_token
+        target: broker_token
+    environment:
+      JOBS_FETCHER_ENABLED: ${CAREEROS_JOBS_FETCHER_ENABLED:-false}
+      HTTPS_PROXY: http://jobs-egress:3128
+      JOBS_BROKER_TOKEN_FILE: /run/secrets/broker_token
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    pids_limit: 64
+    depends_on: [jobs-egress]
+
+  linkedin-reader-egress:
+    image: ${SQUID_IMAGE:?SQUID_IMAGE must be set in .env}
+    container_name: careeros-linkedin-reader-egress
+    profiles: ["linkedin-reader"]
+    restart: unless-stopped
+    networks:
+      li_reader_egress:
+        aliases: [linkedin-reader-egress]
+      li_reader_wan: {}
+    volumes:
+      - ./squid-linkedin-reader.conf:/etc/squid/squid.conf:ro
+    user: "13:13"
+    entrypoint: ["/usr/sbin/squid"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,uid=13,gid=13
+      - /var/spool/squid:rw,noexec,nosuid,size=16m,uid=13,gid=13
+      - /var/log/squid:rw,noexec,nosuid,size=16m,uid=13,gid=13
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    pids_limit: 64
+    command: ["-f", "/etc/squid/squid.conf", "-N", "-d", "1"]
+
+  linkedin-reader:
+    image: careeros-part5-adapter:local
+    container_name: careeros-linkedin-reader
+    profiles: ["linkedin-reader"]
+    restart: unless-stopped
+    networks:
+      li_reader_egress: {}
+    secrets:
+      - source: linkedin_dummy_creds
+        target: linkedin_dummy_creds.json
+      - source: linkedin_reader_broker_token
+        target: broker_token
+    environment:
+      LINKEDIN_READER_ENABLED: ${CAREEROS_LINKEDIN_READER_ENABLED:-false}
+      LINKEDIN_READER_DAILY_CAP: "30"
+      HTTPS_PROXY: http://linkedin-reader-egress:3128
+      LINKEDIN_DUMMY_CREDS_FILE: /run/secrets/linkedin_dummy_creds.json
+      BROKER_TOKEN_FILE: /run/secrets/broker_token
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    pids_limit: 64
+    depends_on: [linkedin-reader-egress]
+
+networks:
+  jobs_egress:
+    name: careeros_jobs_egress
+    internal: true
+  jobs_wan:
+    name: careeros_jobs_wan
+  li_reader_egress:
+    name: careeros_li_reader_egress
+    internal: true
+  li_reader_wan:
+    name: careeros_li_reader_wan
+
+secrets:
+  jobs_fetcher_broker_token:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set}/jobs_fetcher_broker_token.txt
+  linkedin_dummy_creds:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set}/linkedin_dummy_creds.json
+  linkedin_reader_broker_token:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set}/linkedin_reader_broker_token.txt

@@ -1,0 +1,20 @@
+# Environment files and secrets
+.env
+**/.env
+*.env
+secrets/
+
+# Temporary validation artifacts
+.tmp/
+
+# Isolation test results (may contain sensitive run metadata)
+tests/isolation/results/
+tests/part2/live/results/
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Local demo videos
+*.mp4
+

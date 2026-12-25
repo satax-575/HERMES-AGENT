@@ -1,0 +1,160 @@
+name: careeros-part5-adapters
+
+# OPTIONAL Part 5 publishing adapters (OFF by default; NEVER started by default stack or upgrade-production.ps1).
+# Each adapter has its own internal network, own Squid egress proxy and allowlist,
+# own secret files, own HMAC order key, ZERO DB access, and ZERO visibility to Hermes or worker.
+
+services:
+  linkedin-egress:
+    image: ${SQUID_IMAGE:?SQUID_IMAGE must be set in .env}
+    container_name: careeros-linkedin-egress
+    profiles: ["linkedin"]
+    restart: unless-stopped
+    networks:
+      linkedin_egress:
+        aliases: [linkedin-egress]
+      linkedin_wan: {}
+    volumes:
+      - ./squid-linkedin.conf:/etc/squid/squid.conf:ro
+    user: "13:13"
+    entrypoint: ["/usr/sbin/squid"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,uid=13,gid=13
+      - /var/spool/squid:rw,noexec,nosuid,size=16m,uid=13,gid=13
+      - /var/log/squid:rw,noexec,nosuid,size=16m,uid=13,gid=13
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    pids_limit: 64
+    command: ["-f", "/etc/squid/squid.conf", "-N", "-d", "1"]
+
+  linkedin-executor:
+    build:
+      context: ../../services/part5-adapters
+      dockerfile: Dockerfile
+    image: careeros-part5-adapter:local
+    container_name: careeros-linkedin-executor
+    profiles: ["linkedin"]
+    restart: unless-stopped
+    networks:
+      linkedin_exec_internal:
+        aliases: [linkedin-executor]
+      linkedin_egress: {}
+    secrets:
+      - source: linkedin_oauth_token
+        target: linkedin_oauth_token.json
+      - source: linkedin_executor_hmac_key
+        target: hmac_key
+    environment:
+      ADAPTER_PLATFORM: linkedin
+      ADAPTER_ENABLED: ${CAREEROS_LINKEDIN_ENABLED:-false}
+      HTTPS_PROXY: http://linkedin-egress:3128
+      ADAPTER_HMAC_KEY_FILE: /run/secrets/hmac_key
+      ADAPTER_TOKEN_FILE: /run/secrets/linkedin_oauth_token.json
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    pids_limit: 64
+    depends_on: [linkedin-egress]
+
+  instagram-egress:
+    image: ${SQUID_IMAGE:?SQUID_IMAGE must be set in .env}
+    container_name: careeros-instagram-egress
+    profiles: ["instagram"]
+    restart: unless-stopped
+    networks:
+      instagram_egress:
+        aliases: [instagram-egress]
+      instagram_wan: {}
+    volumes:
+      - ./squid-instagram.conf:/etc/squid/squid.conf:ro
+    user: "13:13"
+    entrypoint: ["/usr/sbin/squid"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,uid=13,gid=13
+      - /var/spool/squid:rw,noexec,nosuid,size=16m,uid=13,gid=13
+      - /var/log/squid:rw,noexec,nosuid,size=16m,uid=13,gid=13
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    pids_limit: 64
+    command: ["-f", "/etc/squid/squid.conf", "-N", "-d", "1"]
+
+  instagram-executor:
+    build:
+      context: ../../services/part5-adapters
+      dockerfile: Dockerfile
+    image: careeros-part5-adapter:local
+    container_name: careeros-instagram-executor
+    profiles: ["instagram"]
+    restart: unless-stopped
+    networks:
+      instagram_exec_internal:
+        aliases: [instagram-executor]
+      instagram_egress: {}
+    secrets:
+      - source: instagram_oauth_token
+        target: instagram_oauth_token.json
+      - source: instagram_executor_hmac_key
+        target: hmac_key
+      - source: instagram_adapter_broker_token
+        target: ig_adapter_broker_token
+      - source: github_pages_token
+        target: github_pages_token
+    environment:
+      ADAPTER_PLATFORM: instagram
+      ADAPTER_ENABLED: ${CAREEROS_INSTAGRAM_ENABLED:-false}
+      HTTPS_PROXY: http://instagram-egress:3128
+      BROKER_IG_URL: http://broker-ig:8004
+      ADAPTER_BROKER_TOKEN_FILE: /run/secrets/ig_adapter_broker_token
+      ADAPTER_HMAC_KEY_FILE: /run/secrets/hmac_key
+      ADAPTER_TOKEN_FILE: /run/secrets/instagram_oauth_token.json
+      GITHUB_PAGES_TOKEN_FILE: /run/secrets/github_pages_token
+      GITHUB_PAGES_REPO: your-username/your-username.github.io
+      GITHUB_PAGES_BRANCH: main
+      GITHUB_PAGES_BASE_URL: https://your-username.github.io
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    pids_limit: 64
+    depends_on: [instagram-egress]
+
+networks:
+  linkedin_exec_internal:
+    name: careeros_linkedin_exec_internal
+    internal: true
+  linkedin_egress:
+    name: careeros_linkedin_egress
+    internal: true
+  linkedin_wan:
+    name: careeros_linkedin_wan
+  instagram_exec_internal:
+    name: careeros_instagram_exec_internal
+    external: true
+  instagram_egress:
+    name: careeros_instagram_egress
+    internal: true
+  instagram_wan:
+    name: careeros_instagram_wan
+
+secrets:
+  linkedin_oauth_token:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set}/linkedin_oauth_token.json
+  linkedin_executor_hmac_key:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set}/linkedin_executor_hmac_key.txt
+  instagram_oauth_token:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set}/instagram_oauth_token.json
+  instagram_executor_hmac_key:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set}/instagram_executor_hmac_key.txt
+  instagram_adapter_broker_token:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set}/instagram_adapter_broker_token.txt
+  github_pages_token:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set}/github_pages_token.txt

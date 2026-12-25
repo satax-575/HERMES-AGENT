@@ -1,0 +1,31 @@
+{
+  "_comment": "Single source of truth for Part 5 external platform endpoints/headers. Mock adapters override base URLs ONLY in test compose overlays.",
+  "linkedin": {
+    "status": "DOCUMENTED_WITH_ASSUMED_HOST",
+    "allowed_hosts": ["api.linkedin.com", "www.linkedin.com"],
+    "api_base_url": "https://api.linkedin.com",
+    "posts_path": "/rest/posts",
+    "legacy_ugc_path": "/v2/ugcPosts",
+    "required_headers": {
+      "Linkedin-Version": "YYYYMM",
+      "X-Restli-Protocol-Version": "2.0.0"
+    },
+    "oauth_scope": "w_member_social",
+    "published_daily_member_limit": 150
+  },
+  "instagram": {
+    "status": "DOCUMENTED_UNIFIED_LOGIN",
+    "auth_flow": "unified_login",
+    "permissions": ["instagram_basic", "instagram_content_publish"],
+    "allowed_hosts": ["graph.facebook.com"],
+    "oauth_dialog_url": "https://www.facebook.com/dialog/oauth",
+    "token_exchange_path": "/oauth/access_token",
+    "assigned_accounts_path": "/me/assigned_instagram_accounts",
+    "api_base_url": "https://graph.facebook.com/v21.0",
+    "create_container_path": "/{ig_user_id}/media",
+    "container_status_path": "/{creation_id}",
+    "publish_container_path": "/{ig_user_id}/media_publish",
+    "quota_check_path": "/{ig_user_id}/content_publishing_limit",
+    "notes": "Unified Login (BISU token). JPEG only in real mode with user-provided public HTTPS media_url. Add rupload.facebook.com only for future resumable video. 100 vs 50/24h doc discrepancy checked live via content_publishing_limit."
+  }
+}

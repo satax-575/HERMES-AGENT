@@ -1,0 +1,96 @@
+{
+	admin off
+	auto_https off
+}
+
+(ollama_upstream) {
+	reverse_proxy ollama:11434 {
+		flush_interval -1
+		header_up -Authorization
+		transport http {
+			dial_timeout 10s
+			response_header_timeout 20m
+			read_timeout 20m
+		}
+	}
+}
+
+http://:8080 {
+	request_body {
+		max_size 4MB
+	}
+
+	# Separate per-client tokens (Hermes and Analysis Worker), each limited to the 3 inference routes.
+	@hermes_chat {
+		method POST
+		path /v1/chat/completions
+		header Authorization "Bearer {$CAREEROS_HERMES_PROXY_TOKEN}"
+	}
+	@hermes_embeddings {
+		method POST
+		path /v1/embeddings
+		header Authorization "Bearer {$CAREEROS_HERMES_PROXY_TOKEN}"
+	}
+	@hermes_models {
+		method GET
+		path /v1/models
+		header Authorization "Bearer {$CAREEROS_HERMES_PROXY_TOKEN}"
+	}
+
+	@worker_chat {
+		method POST
+		path /v1/chat/completions
+		header Authorization "Bearer {$CAREEROS_WORKER_PROXY_TOKEN}"
+	}
+	@worker_embeddings {
+		method POST
+		path /v1/embeddings
+		header Authorization "Bearer {$CAREEROS_WORKER_PROXY_TOKEN}"
+	}
+	@worker_models {
+		method GET
+		path /v1/models
+		header Authorization "Bearer {$CAREEROS_WORKER_PROXY_TOKEN}"
+	}
+
+	# Chat service token: strictly chat completions & embeddings ONLY (no /v1/models).
+	@chat_completions {
+		method POST
+		path /v1/chat/completions
+		header Authorization "Bearer {$CAREEROS_CHAT_PROXY_TOKEN}"
+	}
+	@chat_embeddings {
+		method POST
+		path /v1/embeddings
+		header Authorization "Bearer {$CAREEROS_CHAT_PROXY_TOKEN}"
+	}
+
+	handle @hermes_chat {
+		import ollama_upstream
+	}
+	handle @hermes_embeddings {
+		import ollama_upstream
+	}
+	handle @hermes_models {
+		import ollama_upstream
+	}
+	handle @worker_chat {
+		import ollama_upstream
+	}
+	handle @worker_embeddings {
+		import ollama_upstream
+	}
+	handle @worker_models {
+		import ollama_upstream
+	}
+	handle @chat_completions {
+		import ollama_upstream
+	}
+	handle @chat_embeddings {
+		import ollama_upstream
+	}
+
+	handle {
+		respond 404
+	}
+}

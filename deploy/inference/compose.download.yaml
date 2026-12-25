@@ -1,0 +1,36 @@
+name: careeros-model-fetch
+
+services:
+  model-fetch:
+    image: ${OLLAMA_IMAGE:?OLLAMA_IMAGE must be set in .env}
+    container_name: careeros-model-fetch
+    entrypoint:
+      - /bin/sh
+      - /scripts/pull-models.sh
+    command:
+      - qwen3.5:4b
+      - qwen3-embedding:0.6b
+    environment:
+      OLLAMA_MODELS: /models
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_NOPRUNE: "1"
+    volumes:
+      - careeros_ollama_models:/models
+      - careeros_model_fetch_state:/root/.ollama
+      - ./scripts/pull-models.sh:/scripts/pull-models.sh:ro
+      - ./allowed-models.txt:/scripts/allowed-models.txt:ro
+    networks:
+      - download_net
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  download_net:
+    name: careeros_model_fetch_net
+    driver: bridge
+
+volumes:
+  careeros_ollama_models:
+    name: careeros_ollama_models
+  careeros_model_fetch_state:
+    name: careeros_model_fetch_state

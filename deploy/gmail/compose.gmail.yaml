@@ -1,0 +1,143 @@
+name: careeros-gmail
+
+# Production Gmail stack (Part 2.1, 2.2, 2.6).
+# - All outbound HTTPS goes strictly through Squid (oauth2.googleapis.com:443 & gmail.googleapis.com:443 ONLY).
+# - Connector & executor use Google hosts ONLY (base URLs are NOT overridden here; see compose.gmail.mock.yaml for tests).
+
+services:
+  egress-proxy:
+    image: ${SQUID_IMAGE:?SQUID_IMAGE must be set in .env}
+    container_name: careeros-egress-proxy
+    restart: unless-stopped
+    networks:
+      gmail_egress:
+        aliases:
+          - egress-proxy
+      egress_wan: {}
+    volumes:
+      - ../egress/squid.conf:/etc/squid/squid.conf:ro
+    user: "13:13"
+    entrypoint: ["/usr/sbin/squid"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,uid=13,gid=13
+      - /var/spool/squid:rw,noexec,nosuid,size=16m,uid=13,gid=13
+      - /var/log/squid:rw,noexec,nosuid,size=16m,uid=13,gid=13
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 64
+    command: ["-f", "/etc/squid/squid.conf", "-N", "-d", "1"]
+
+  gmail-connector:
+    build:
+      context: ../../services/gmail-connector
+      dockerfile: Dockerfile
+    image: careeros-gmail-connector:local
+    container_name: careeros-gmail-connector
+    restart: unless-stopped
+    networks:
+      gmail_egress: {}
+      worker_internal: {}
+    secrets:
+      - source: google_oauth_client
+        target: google_oauth_client.json
+      - source: gmail_readonly_token
+        target: gmail_readonly_token.json
+      - source: gmail_connector_broker_token
+        target: gmail_connector_broker_token
+    environment:
+      HTTPS_PROXY: http://egress-proxy:3128
+      NO_PROXY: broker-gmail,worker
+      CAREEROS_GMAIL_API_BASE: https://gmail.googleapis.com/gmail/v1
+      CAREEROS_OAUTH_TOKEN_URL: https://oauth2.googleapis.com/token
+      CAREEROS_BROKER_GMAIL_URL: http://broker-gmail:8003
+      CAREEROS_WORKER_EMAIL_URL: http://worker:8090/v1/analyze/email
+      CAREEROS_GOOGLE_CLIENT_FILE: /run/secrets/google_oauth_client.json
+      CAREEROS_GMAIL_READONLY_TOKEN_FILE: /run/secrets/gmail_readonly_token.json
+      CAREEROS_GMAIL_CONNECTOR_TOKEN_FILE: /run/secrets/gmail_connector_broker_token
+      GMAIL_BACKFILL_DAYS: "30"
+      GMAIL_FIRST_SYNC_DAYS: "30"
+      GMAIL_FIRST_SYNC_MAX_MESSAGES: "100"
+      GMAIL_MAX_MESSAGES_PER_RUN: "30"
+      GMAIL_SYNC_INTERVAL_SEC: "3600"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 64
+    depends_on:
+      - egress-proxy
+
+  gmail-executor:
+    build:
+      context: ../../services/gmail-executor
+      dockerfile: Dockerfile
+    image: careeros-gmail-executor:local
+    container_name: careeros-gmail-executor
+    restart: unless-stopped
+    networks:
+      exec_internal:
+        aliases:
+          - gmail-executor
+      gmail_egress: {}
+    secrets:
+      - source: google_oauth_client
+        target: google_oauth_client.json
+      - source: gmail_send_token
+        target: gmail_send_token.json
+      - source: executor_hmac_key
+        target: executor_hmac_key
+    environment:
+      HTTPS_PROXY: http://egress-proxy:3128
+      NO_PROXY: ""
+      CAREEROS_GMAIL_API_BASE: https://gmail.googleapis.com/gmail/v1
+      CAREEROS_OAUTH_TOKEN_URL: https://oauth2.googleapis.com/token
+      CAREEROS_GOOGLE_CLIENT_FILE: /run/secrets/google_oauth_client.json
+      CAREEROS_GMAIL_SEND_TOKEN_FILE: /run/secrets/gmail_send_token.json
+      CAREEROS_EXECUTOR_HMAC_KEY_FILE: /run/secrets/executor_hmac_key
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 64
+    depends_on:
+      - egress-proxy
+
+networks:
+  gmail_egress:
+    name: careeros_gmail_egress
+    driver: bridge
+    internal: true
+  exec_internal:
+    name: careeros_exec_internal
+    driver: bridge
+    internal: true
+  egress_wan:
+    name: careeros_egress_wan
+    driver: bridge
+  worker_internal:
+    name: careeros_worker_internal
+    external: true
+
+secrets:
+  google_oauth_client:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/google_oauth_client.json
+  gmail_readonly_token:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/gmail_readonly_token.json
+  gmail_send_token:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/gmail_send_token.json
+  gmail_connector_broker_token:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/gmail_connector_broker_token.txt
+  executor_hmac_key:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/executor_hmac_key.txt

@@ -1,0 +1,63 @@
+# Test-only Compose overlay for Part 2 Run A mock Gmail API testing.
+# ONLY this overlay may override CAREEROS_GMAIL_API_BASE / CAREEROS_OAUTH_TOKEN_URL.
+
+services:
+  mock-gmail:
+    build:
+      context: ../../services/mock-gmail
+      dockerfile: Dockerfile
+    image: careeros-mock-gmail:local
+    container_name: careeros-mock-gmail
+    networks:
+      mock_gmail:
+        aliases:
+          - mock-gmail
+    secrets:
+      - source: gmail_readonly_token
+        target: gmail_readonly_token.json
+      - source: gmail_send_token
+        target: gmail_send_token.json
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 64
+
+  gmail-connector:
+    networks:
+      gmail_egress: {}
+      worker_internal: {}
+      mock_gmail: {}
+    environment:
+      CAREEROS_GMAIL_API_BASE: http://mock-gmail:8099/gmail/v1
+      CAREEROS_OAUTH_TOKEN_URL: http://mock-gmail:8099/token
+      NO_PROXY: broker-gmail,worker,mock-gmail
+      GMAIL_SYNC_INTERVAL_SEC: "3600"
+    depends_on:
+      - egress-proxy
+      - mock-gmail
+
+  gmail-executor:
+    networks:
+      exec_internal:
+        aliases:
+          - gmail-executor
+      gmail_egress: {}
+      mock_gmail: {}
+    environment:
+      CAREEROS_GMAIL_API_BASE: http://mock-gmail:8099/gmail/v1
+      CAREEROS_OAUTH_TOKEN_URL: http://mock-gmail:8099/token
+      NO_PROXY: mock-gmail
+    depends_on:
+      - egress-proxy
+      - mock-gmail
+
+networks:
+  mock_gmail:
+    name: careeros_mock_gmail
+    driver: bridge
+    internal: true

@@ -1,0 +1,261 @@
+name: careeros-control
+
+services:
+  broker:
+    build:
+      context: ../../services/broker
+      dockerfile: Dockerfile
+    image: careeros-broker:local
+    container_name: careeros-broker
+    restart: unless-stopped
+    networks:
+      agent_internal:
+        aliases:
+          - broker-agent
+      worker_internal:
+        aliases:
+          - broker-worker-caller
+      console_internal:
+        aliases:
+          - broker-console
+      gmail_egress:
+        aliases:
+          - broker-gmail
+      exec_internal: {}
+      ig_exec_internal:
+        aliases:
+          - broker-ig
+    secrets:
+      - source: hermes_broker_token
+        target: hermes_broker_token
+      - source: console_broker_token
+        target: console_broker_token
+      - source: gmail_connector_broker_token
+        target: gmail_connector_broker_token
+      - source: chat_broker_token
+        target: chat_broker_token
+      - source: executor_hmac_key
+        target: executor_hmac_key
+      - source: memory_tombstone_key
+        target: memory_tombstone_key
+      - source: instagram_adapter_broker_token
+        target: instagram_adapter_broker_token
+      - source: instagram_executor_hmac_key
+        target: instagram_executor_hmac_key
+    environment:
+      CAREEROS_DB_PATH: /data/careeros.db
+      CAREEROS_AUDIT_ANCHOR_DIR: /audit-anchor
+      CAREEROS_AGENT_TOKEN_FILE: /run/secrets/hermes_broker_token
+      CAREEROS_CONSOLE_TOKEN_FILE: /run/secrets/console_broker_token
+      CAREEROS_CONNECTOR_TOKEN_FILE: /run/secrets/gmail_connector_broker_token
+      CAREEROS_CHAT_TOKEN_FILE: /run/secrets/chat_broker_token
+      CAREEROS_EXECUTOR_HMAC_KEY_FILE: /run/secrets/executor_hmac_key
+      CAREEROS_TOMBSTONE_KEY_FILE: /run/secrets/memory_tombstone_key
+      CAREEROS_IG_ADAPTER_TOKEN_FILE: /run/secrets/instagram_adapter_broker_token
+      CAREEROS_IG_EXECUTOR_HMAC_KEY_FILE: /run/secrets/instagram_executor_hmac_key
+      CAREEROS_EXECUTOR_URL: http://gmail-executor:8095/v1/execute/send
+      CAREEROS_WORKER_EMBED_URL: http://worker:8090/v1/embed
+      CAREEROS_WORKER_KNOWLEDGE_URL: http://worker:8090/v1/analyze/knowledge
+      CAREEROS_MAX_PENDING_PER_ROLE: ${CAREEROS_MAX_PENDING_PER_ROLE:-50}
+      CAREEROS_PROPOSAL_RATE_LIMIT: ${CAREEROS_PROPOSAL_RATE_LIMIT:-10}
+      CAREEROS_PROPOSAL_RATE_WINDOW_SEC: ${CAREEROS_PROPOSAL_RATE_WINDOW_SEC:-60}
+    volumes:
+      - careeros_db:/data
+      - careeros_audit_anchor:/audit-anchor
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 128
+
+  worker:
+    build:
+      context: ../../services/worker
+      dockerfile: Dockerfile
+    image: careeros-worker:local
+    container_name: careeros-worker
+    restart: unless-stopped
+    networks:
+      worker_internal:
+        aliases:
+          - worker
+    secrets:
+      - source: worker_proxy_token
+        target: worker_proxy_token
+    environment:
+      CAREEROS_WORKER_TOKEN_FILE: /run/secrets/worker_proxy_token
+      CAREEROS_INFERENCE_URL: http://inference:8080/v1/chat/completions
+      CAREEROS_WORKER_MODEL: ${CAREEROS_WORKER_MODEL:-qwen3.5:4b}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 64
+
+  console:
+    build:
+      context: ../../services/console
+      dockerfile: Dockerfile
+    image: careeros-console:local
+    container_name: careeros-console
+    restart: unless-stopped
+    networks:
+      console_internal:
+        aliases:
+          - console
+    secrets:
+      - source: console_broker_token
+        target: console_broker_token
+      - source: console_passphrase_hash
+        target: console_passphrase_hash
+      - source: console_session_secret
+        target: console_session_secret
+    environment:
+      CAREEROS_CONSOLE_TOKEN_FILE: /run/secrets/console_broker_token
+      CAREEROS_CONSOLE_PASS_HASH_FILE: /run/secrets/console_passphrase_hash
+      CAREEROS_CONSOLE_SESSION_SECRET_FILE: /run/secrets/console_session_secret
+      CAREEROS_BROKER_CONSOLE_URL: http://broker-console:8002
+      CAREEROS_CHAT_SERVICE_URL: http://chat:8092
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 64
+    depends_on:
+      - broker
+
+  chat:
+    build:
+      context: ../../services/chat
+      dockerfile: Dockerfile
+    image: careeros-chat:local
+    container_name: careeros-chat
+    restart: unless-stopped
+    networks:
+      agent_internal: {}
+      console_internal:
+        aliases:
+          - chat
+          - chat-console
+    secrets:
+      - source: chat_proxy_token
+        target: chat_proxy_token
+      - source: chat_broker_token
+        target: chat_broker_token
+    environment:
+      CAREEROS_CHAT_PROXY_TOKEN_FILE: /run/secrets/chat_proxy_token
+      CAREEROS_CHAT_BROKER_TOKEN_FILE: /run/secrets/chat_broker_token
+      CAREEROS_INFERENCE_CHAT_URL: http://inference:8080/v1/chat/completions
+      CAREEROS_BROKER_AGENT_URL: http://broker-agent:8001
+      CAREEROS_ALLOWED_MODELS_FILE: /config/allowed-models.txt
+    volumes:
+      - ../inference/allowed-models.txt:/config/allowed-models.txt:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 64
+    depends_on:
+      - broker
+
+  edge-proxy:
+    image: ${CADDY_IMAGE:?CADDY_IMAGE must be set in .env}
+    container_name: careeros-edge-proxy
+    restart: unless-stopped
+    networks:
+      console_internal:
+        aliases:
+          - edge
+      edge: {}
+    ports:
+      - "127.0.0.1:${CAREEROS_CONSOLE_PORT:-8787}:8080"
+    volumes:
+      - ../edge/Caddyfile:/etc/caddy/Caddyfile:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+      - /data:rw,noexec,nosuid,size=16m
+      - /config:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 64
+    depends_on:
+      - console
+
+networks:
+  agent_internal:
+    name: careeros_agent_internal
+    external: true
+  worker_internal:
+    name: careeros_worker_internal
+    external: true
+  console_internal:
+    name: careeros_console_internal
+    driver: bridge
+    internal: true
+  gmail_egress:
+    name: careeros_gmail_egress
+    external: true
+  exec_internal:
+    name: careeros_exec_internal
+    external: true
+  ig_exec_internal:
+    name: careeros_instagram_exec_internal
+    driver: bridge
+    internal: true
+  edge:
+    name: careeros_edge
+    driver: bridge
+
+volumes:
+  careeros_db:
+    name: careeros_db
+  careeros_audit_anchor:
+    name: careeros_audit_anchor
+
+secrets:
+  worker_proxy_token:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/worker_proxy_token.txt
+  hermes_broker_token:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/hermes_broker_token.txt
+  console_broker_token:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/console_broker_token.txt
+  console_passphrase_hash:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/console_passphrase.hash
+  console_session_secret:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/console_session_secret.txt
+  gmail_connector_broker_token:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/gmail_connector_broker_token.txt
+  executor_hmac_key:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/executor_hmac_key.txt
+  memory_tombstone_key:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/memory_tombstone_key.txt
+  chat_proxy_token:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/chat_proxy_token.txt
+  chat_broker_token:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/chat_broker_token.txt
+  instagram_adapter_broker_token:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/instagram_adapter_broker_token.txt
+  instagram_executor_hmac_key:
+    file: ${CAREEROS_SECRETS_DIR:?CAREEROS_SECRETS_DIR must be set in .env}/instagram_executor_hmac_key.txt
